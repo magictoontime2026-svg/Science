@@ -2,11 +2,11 @@
 import json, os, sys, time
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import openpyxl
 import requests
-import subprocess
 
 ROOT = Path(__file__).resolve().parent.parent
 SHEET = ROOT / "science_series_all_46_episodes_captions_keywords_hashtags.xlsx"
@@ -36,7 +36,7 @@ def caption_of(ep):
 
 
 def api(method, url, token, **kwargs):
-    headers = {"Authorization": f"OAuth {token}", **kwargs.pop("headers", {})}
+    headers = {"Authorization": f"OAuth {token}"}
     res = requests.request(method, url, headers=headers, timeout=600, **kwargs)
     if not res.ok:
         raise RuntimeError(f"Instagram API error {res.status_code}: {res.text}")
@@ -50,13 +50,16 @@ def record(posted, ep, media_id):
 
 
 def publish(user, token, video, caption):
-    box = api("POST", f"{GRAPH}/{user}/media", token, data={
-        "media_type": "REELS", "upload_type": "resumable",
-        "caption": caption, "share_to_feed": "true"})["id"]
+    # Instagram downloads the video from this link, so the repo must be public
+    url = (f"https://raw.githubusercontent.com/{os.environ['GITHUB_REPOSITORY']}/"
+           f"{os.environ['GITHUB_SHA']}/videos/{quote(video.name)}")
+    print(f"Video link: {url}")
+    if not requests.head(url, timeout=60).ok:
+        raise RuntimeError("The video link does not open. Is the repository public?")
 
-    with video.open("rb") as f:
-        api("POST", f"https://rupload.facebook.com/ig-api-upload/{VERSION}/{box}", token,
-            data=f, headers={"offset": "0", "file_size": str(video.stat().st_size)})
+    box = api("POST", f"{GRAPH}/{user}/media", token, data={
+        "media_type": "REELS", "video_url": url,
+        "caption": caption, "share_to_feed": "true"})["id"]
 
     for _ in range(60):  # up to 15 minutes of processing
         status = api("GET", f"{GRAPH}/{box}", token, params={"fields": "status_code,status"})
@@ -70,19 +73,6 @@ def publish(user, token, video, caption):
 
     return api("POST", f"{GRAPH}/{user}/media_publish", token, data={"creation_id": box})["id"]
 
-def prepare(video):
-    print(f"Original file size: {video.stat().st_size / 1e6:.2f} MB")
-    out = Path("/tmp/reel.mp4")
-    subprocess.run([
-        "ffmpeg", "-y", "-loglevel", "error", "-i", str(video),
-        "-vf", "scale=1080:1920:force_original_aspect_ratio=decrease,"
-               "pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1",
-        "-c:v", "libx264", "-crf", "20", "-maxrate", "8M", "-bufsize", "16M",
-        "-pix_fmt", "yuv420p", "-r", "30",
-        "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
-        "-movflags", "+faststart", str(out)
-    ], check=True)
-    return out
 
 def main():
     dry = os.getenv("DRY_RUN") == "true"
@@ -138,7 +128,7 @@ def main():
         if wait > 0:
             time.sleep(wait)
 
-    media_id = publish(user, token, prepare(video), caption)
+    media_id = publish(user, token, video, caption)
     record(posted, ep, media_id)
     print(f"Posted. Media ID: {media_id}")
 
