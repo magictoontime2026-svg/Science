@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 import openpyxl
 import requests
+import subprocess
 
 ROOT = Path(__file__).resolve().parent.parent
 SHEET = ROOT / "science_series_all_46_episodes_captions_keywords_hashtags.xlsx"
@@ -69,6 +70,19 @@ def publish(user, token, video, caption):
 
     return api("POST", f"{GRAPH}/{user}/media_publish", token, data={"creation_id": box})["id"]
 
+def prepare(video):
+    print(f"Original file size: {video.stat().st_size / 1e6:.2f} MB")
+    out = Path("/tmp/reel.mp4")
+    subprocess.run([
+        "ffmpeg", "-y", "-loglevel", "error", "-i", str(video),
+        "-vf", "scale=1080:1920:force_original_aspect_ratio=decrease,"
+               "pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1",
+        "-c:v", "libx264", "-crf", "20", "-maxrate", "8M", "-bufsize", "16M",
+        "-pix_fmt", "yuv420p", "-r", "30",
+        "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
+        "-movflags", "+faststart", str(out)
+    ], check=True)
+    return out
 
 def main():
     dry = os.getenv("DRY_RUN") == "true"
@@ -124,7 +138,7 @@ def main():
         if wait > 0:
             time.sleep(wait)
 
-    media_id = publish(user, token, video, caption)
+    media_id = publish(user, token, prepare(video), caption)
     record(posted, ep, media_id)
     print(f"Posted. Media ID: {media_id}")
 

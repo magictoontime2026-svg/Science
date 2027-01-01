@@ -29,6 +29,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install openpyxl==3.1.5 requests==2.32.3
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Post next Reel
         env:
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
